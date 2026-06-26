@@ -1,0 +1,73 @@
+services:
+  nezha-agent:
+    image: debian:12-slim
+    container_name: nezha-agent
+    restart: always
+    network_mode: host
+    pid: host
+
+    environment:
+      # ╔══════════════════════════════════════════════════════════════╗
+      # ║ 把面板「服务器 → 安装命令」复制的整条命令，粘到下面这一行       ║
+      # ║                                                              ║
+      # ║ 【缩进规则】命令开头要对齐下面这行的 c，也就是 curl 的位置       ║
+      # ║            比 "INSTALL_CMD:" 再往右缩进 2 个空格，不要顶格      ║
+      # ║                                                              ║
+      # ║ 【TLS 提醒】如果 Dashboard 走 https/443，命令里应为 NZ_TLS=true ║
+      # ║                                                              ║
+      # ║ 【安全提醒】不要把真实 NZ_CLIENT_SECRET 提交到公开 GitHub 仓库  ║
+      # ║                                                              ║
+      # ║ 【格式提醒】命令保持一整行，不要手动换行；不用加引号             ║
+      # ╚══════════════════════════════════════════════════════════════╝
+      INSTALL_CMD: |
+        curl -L https://raw.githubusercontent.com/nezhahq/scripts/main/agent/install.sh -o agent.sh && chmod +x agent.sh && env NZ_SERVER=nezha.example.com:443 NZ_TLS=true NZ_CLIENT_SECRET=YOUR_CLIENT_SECRET ./agent.sh
+
+    # ↓↓↓ 以下是运行引擎，正常情况下不用修改 ↓↓↓
+    command:
+      - sh
+      - -c
+      - |
+        set -e
+
+        apt-get update
+        apt-get install -y --no-install-recommends ca-certificates wget unzip grep
+
+        # 从 INSTALL_CMD 中自动提取官方安装参数
+        SERVER=$$(echo "$$INSTALL_CMD" | grep -oE 'NZ_SERVER=[^ ]+'        | cut -d= -f2)
+        SECRET=$$(echo "$$INSTALL_CMD" | grep -oE 'NZ_CLIENT_SECRET=[^ ]+' | cut -d= -f2)
+        TLS=$$(echo "$$INSTALL_CMD"    | grep -oE 'NZ_TLS=[^ ]+'           | cut -d= -f2)
+        UUID=$$(echo "$$INSTALL_CMD"   | grep -oE 'NZ_UUID=[^ ]+'          | cut -d= -f2 || true)
+
+        [ -z "$$TLS" ] && TLS=false
+
+        echo "解析结果 -> server=$$SERVER tls=$$TLS"
+
+        # 如果参数为空，直接退出，避免启动一个无效 Agent
+        if [ -z "$$SERVER" ] || [ -z "$$SECRET" ]; then
+          echo "错误：未能从 INSTALL_CMD 中解析出 NZ_SERVER 或 NZ_CLIENT_SECRET"
+          echo "请检查 INSTALL_CMD 是否包含 NZ_SERVER=xxx 和 NZ_CLIENT_SECRET=xxx"
+          exit 1
+        fi
+
+        # 下载官方 Agent 二进制
+        # x86_64 / amd64 机器使用 amd64
+        # ARM64 / aarch64 机器请把 amd64 改成 arm64
+        cd /opt
+        wget -O agent.zip https://github.com/nezhahq/agent/releases/latest/download/nezha-agent_linux_amd64.zip
+        unzip -o agent.zip
+        chmod +x nezha-agent
+
+        # 生成 Agent 配置文件
+        {
+          echo "client_secret: $$SECRET"
+          echo "server: $$SERVER"
+          echo "tls: $$TLS"
+          echo "disable_auto_update: true"
+          [ -n "$$UUID" ] && echo "uuid: $$UUID"
+        } > /opt/config.yml
+
+        echo "生成的配置："
+        sed 's/client_secret:.*/client_secret: ******/' /opt/config.yml
+
+        # 前台启动 Agent，确保 docker logs 可见
+        exec /opt/nezha-agent -c /opt/config.yml

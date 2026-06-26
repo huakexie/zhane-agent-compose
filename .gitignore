@@ -1,0 +1,22 @@
+# macOS
+.DS_Store
+
+# editors
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Claude Code local settings
+.claude/
+
+# local secrets and overrides
+.env
+.env.*
+!.env.example
+compose.override.yml
+docker-compose.override.yml
+
+# logs
+*.log
+logs/
